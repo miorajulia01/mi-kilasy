@@ -10,8 +10,6 @@ import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -20,8 +18,11 @@ public class SubmissionService {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
-    @Autowired
-    private JavaMailSender mailSender;
+    private final List<GradeNotifier> gradeNotifiers;
+
+    public SubmissionService(List<GradeNotifier> gradeNotifiers) {
+        this.gradeNotifiers = gradeNotifiers;
+    }
 
     public static class SubmitResult {
         public final boolean ok;
@@ -191,22 +192,11 @@ public class SubmissionService {
         String fullName = (String) row.get("full_name");
         String firstName = fullName.split(" ")[0];
         String title = (String) row.get("title");
-        SimpleMailMessage message = new SimpleMailMessage();
-        message.setFrom("notes@kilasy.test");
-        message.setTo((String) row.get("email"));
-        message.setSubject("Kilasy : nouvelle note pour " + title);
-        String text = "Bonjour " + firstName + ",\n\n"
-                + "Ta note pour « " + title + " » est disponible : " + grade + "/20.\n";
-        if (feedback != null && !feedback.isBlank()) {
-            text += "\nCommentaire de l'enseignant : " + feedback + "\n";
+        GradeNotification notification = new GradeNotification(
+                firstName, title, grade, feedback, (String) row.get("email"), (String) row.get("phone"));
+        for (GradeNotifier notifier : gradeNotifiers) {
+            notifier.send(notification);
         }
-        text += "\nL'équipe Kilasy";
-        message.setText(text);
-        mailSender.send(message);
-        System.out.println("Email de note envoyé à " + row.get("email"));
-
-        System.out.println("[SMS] " + row.get("phone") + " : Votre note pour « " + title
-                + " » est disponible : " + String.valueOf(grade).replace('.', ',') + "/20.");
 
         Map<String, Object> result = new HashMap<>();
         result.put("id", submissionId);
