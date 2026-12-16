@@ -1,12 +1,12 @@
 package hei.school;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -16,16 +16,15 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class CsvExport {
 
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
+    private final CsvExportRepository csvExportRepository;
+
+    public CsvExport(CsvExportRepository csvExportRepository) {
+        this.csvExportRepository = csvExportRepository;
+    }
 
     @GetMapping("/exports/grades.csv")
     public ResponseEntity<String> export() {
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                "SELECT st.reference, st.full_name, st.email, st.cohort, e.title, e.deadline, s.submitted_at, s.raw_points, e.max_points, "
-                        + "(s.submitted_at::date > e.deadline) AS late "
-                        + "FROM submission s JOIN student st ON st.id = s.student_id JOIN exercise e ON e.id = s.exercise_id "
-                        + "ORDER BY st.full_name, e.deadline");
+        List<Map<String, Object>> rows = csvExportRepository.findGradeExportRows();
 
         StringBuilder csv = new StringBuilder();
         csv.append("reference;etudiant;email;promotion;exercice;echeance;soumis_le;en_retard;note_sur_20\n");
@@ -34,9 +33,9 @@ public class CsvExport {
             if (row.get("raw_points") != null) {
                 double raw = ((BigDecimal) row.get("raw_points")).doubleValue();
                 double max = ((BigDecimal) row.get("max_points")).doubleValue();
-                java.time.LocalDate deadline = row.get("deadline") == null ? null
+                LocalDate deadline = row.get("deadline") == null ? null
                         : ((java.sql.Date) row.get("deadline")).toLocalDate();
-                java.time.LocalDateTime submittedAt = ((java.sql.Timestamp) row.get("submitted_at")).toLocalDateTime();
+                LocalDateTime submittedAt = ((java.sql.Timestamp) row.get("submitted_at")).toLocalDateTime();
                 long daysLate = GradingPolicy.computeDaysLate(deadline, submittedAt);
                 double n = GradingPolicy.computeGradeForCsvExport(raw, max, daysLate);
                 note = String.valueOf(n).replace('.', ',');

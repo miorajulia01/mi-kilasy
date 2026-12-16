@@ -7,49 +7,23 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-
-import org.springframework.jdbc.core.JdbcTemplate;
 
 @Service
 public class ExerciseService {
 
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
+    private final ExerciseRepository exerciseRepository;
+
+    public ExerciseService(ExerciseRepository exerciseRepository) {
+        this.exerciseRepository = exerciseRepository;
+    }
 
     public List<Exercise> listExercises() {
-        return jdbcTemplate.query("SELECT * FROM exercise ORDER BY deadline", (rs, i) -> {
-            Exercise e = new Exercise();
-            e.setId(rs.getLong("id"));
-            e.setTeacherId(rs.getLong("teacher_id"));
-            e.setTitle(rs.getString("title"));
-            e.setDescription(rs.getString("description"));
-            e.setMaxPoints(rs.getDouble("max_points"));
-            e.setDeadline(rs.getDate("deadline") == null ? null : rs.getDate("deadline").toLocalDate());
-            int duration = rs.getInt("duration_minutes");
-            e.setDurationMinutes(rs.wasNull() ? null : duration);
-            return e;
-        });
+        return exerciseRepository.findAll();
     }
 
     public Exercise getExerciseOrNull(long id) {
-        List<Exercise> found = jdbcTemplate.query("SELECT * FROM exercise WHERE id = ?", (rs, i) -> {
-            Exercise e = new Exercise();
-            e.setId(rs.getLong("id"));
-            e.setTeacherId(rs.getLong("teacher_id"));
-            e.setTitle(rs.getString("title"));
-            e.setDescription(rs.getString("description"));
-            e.setMaxPoints(rs.getDouble("max_points"));
-            e.setDeadline(rs.getDate("deadline") == null ? null : rs.getDate("deadline").toLocalDate());
-            int duration = rs.getInt("duration_minutes");
-            e.setDurationMinutes(rs.wasNull() ? null : duration);
-            return e;
-        }, id);
-        if (found.isEmpty()) {
-            return null;
-        }
-        return found.get(0);
+        return exerciseRepository.findById(id);
     }
 
     public static class CreateExerciseResult {
@@ -112,11 +86,9 @@ public class ExerciseService {
             teacherId = ((Number) body.get("teacherId")).longValue();
         }
 
-        jdbcTemplate.update(
-                "INSERT INTO exercise (teacher_id, title, description, max_points, deadline, duration_minutes) VALUES (?, ?, ?, ?, ?, ?)",
-                teacherId, title, body.get("description"), maxPoints,
+        exerciseRepository.insertExercise(teacherId, title, body.get("description"), maxPoints,
                 deadline == null ? null : Date.valueOf(deadline), durationMinutes);
-        Long id = jdbcTemplate.queryForObject("SELECT max(id) FROM exercise", Long.class);
+        Long id = exerciseRepository.findMaxExerciseId();
 
         Map<String, Object> result = new HashMap<>();
         result.put("id", id);
@@ -155,7 +127,7 @@ public class ExerciseService {
             return StartResult.error(400, "studentId est obligatoire");
         }
         long studentId = ((Number) body.get("studentId")).longValue();
-        List<Map<String, Object>> exercises = jdbcTemplate.queryForList("SELECT * FROM exercise WHERE id = ?", exerciseId);
+        List<Map<String, Object>> exercises = exerciseRepository.findRowsById(exerciseId);
         if (exercises.isEmpty()) {
             return StartResult.error(404, "Exercice introuvable");
         }
@@ -163,17 +135,15 @@ public class ExerciseService {
         if (duration == null) {
             return StartResult.error(400, "Cet exercice n'est pas minuté");
         }
-        if (jdbcTemplate.queryForList("SELECT * FROM student WHERE id = ?", studentId).isEmpty()) {
+        if (!exerciseRepository.studentExists(studentId)) {
             return StartResult.error(404, "Étudiant introuvable");
         }
-        List<Map<String, Object>> started = jdbcTemplate.queryForList(
-                "SELECT started_at FROM exercise_start WHERE exercise_id = ? AND student_id = ?", exerciseId, studentId);
+        List<Map<String, Object>> started = exerciseRepository.findStart(exerciseId, studentId);
         LocalDateTime startedAt;
         int status;
         if (started.isEmpty()) {
             startedAt = LocalDateTime.now();
-            jdbcTemplate.update("INSERT INTO exercise_start (exercise_id, student_id, started_at) VALUES (?, ?, ?)",
-                    exerciseId, studentId, java.sql.Timestamp.valueOf(startedAt));
+            exerciseRepository.insertStart(exerciseId, studentId, java.sql.Timestamp.valueOf(startedAt));
             status = 201;
         } else {
             startedAt = ((java.sql.Timestamp) started.get(0).get("started_at")).toLocalDateTime();

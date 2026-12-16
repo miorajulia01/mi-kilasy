@@ -8,19 +8,23 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 @Service
 public class SubmissionService {
 
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
-
+    private final ExerciseRepository exerciseRepository;
+    private final StudentRepository studentRepository;
+    private final SubmissionRepository submissionRepository;
     private final List<GradeNotifier> gradeNotifiers;
 
-    public SubmissionService(List<GradeNotifier> gradeNotifiers) {
+    public SubmissionService(ExerciseRepository exerciseRepository,
+                             StudentRepository studentRepository,
+                             SubmissionRepository submissionRepository,
+                             List<GradeNotifier> gradeNotifiers) {
+        this.exerciseRepository = exerciseRepository;
+        this.studentRepository = studentRepository;
+        this.submissionRepository = submissionRepository;
         this.gradeNotifiers = gradeNotifiers;
     }
 
@@ -60,17 +64,14 @@ public class SubmissionService {
             return SubmitResult.error(400, "Le lien doit pointer vers GitHub");
         }
 
-        List<Map<String, Object>> exercises = jdbcTemplate.queryForList("SELECT * FROM exercise WHERE id = ?", exerciseId);
+        List<Map<String, Object>> exercises = exerciseRepository.findRowsById(exerciseId);
         if (exercises.isEmpty()) {
             return SubmitResult.error(404, "Exercice introuvable");
         }
-        List<Map<String, Object>> students = jdbcTemplate.queryForList("SELECT * FROM student WHERE id = ?", studentId);
-        if (students.isEmpty()) {
+        if (studentRepository.findStudentById(studentId) == null) {
             return SubmitResult.error(404, "Étudiant introuvable");
         }
-        Integer already = jdbcTemplate.queryForObject(
-                "SELECT count(*) FROM submission WHERE exercise_id = ? AND student_id = ?", Integer.class, exerciseId, studentId);
-        if (already != null && already > 0) {
+        if (submissionRepository.countByExerciseAndStudent(exerciseId, studentId) > 0) {
             return SubmitResult.error(409, "Cet étudiant a déjà soumis cet exercice");
         }
 
@@ -79,8 +80,7 @@ public class SubmissionService {
         Integer duration = (Integer) exercises.get(0).get("duration_minutes");
         LocalDateTime now = LocalDateTime.now();
         if (duration != null) {
-            List<Map<String, Object>> starts = jdbcTemplate.queryForList(
-                    "SELECT started_at FROM exercise_start WHERE exercise_id = ? AND student_id = ?", exerciseId, studentId);
+            List<Map<String, Object>> starts = exerciseRepository.findStart(exerciseId, studentId);
             if (starts.isEmpty()) {
                 return SubmitResult.error(422,
                         "Cet exercice est minuté : démarrez-le avec POST /exercises/" + exerciseId + "/start avant de soumettre");
@@ -93,10 +93,8 @@ public class SubmissionService {
         }
         boolean late = deadline != null && now.toLocalDate().isAfter(deadline);
 
-        jdbcTemplate.update(
-                "INSERT INTO submission (exercise_id, student_id, content, repo_url, submitted_at) VALUES (?, ?, ?, ?, ?)",
-                exerciseId, studentId, content, repoUrl, Timestamp.valueOf(now));
-        Long submissionId = jdbcTemplate.queryForObject("SELECT max(id) FROM submission", Long.class);
+        submissionRepository.insertSubmission(exerciseId, studentId, content, repoUrl, Timestamp.valueOf(now));
+        Long submissionId = submissionRepository.findMaxSubmissionId();
 
         Map<String, Object> result = new HashMap<>();
         result.put("id", submissionId);
@@ -107,9 +105,7 @@ public class SubmissionService {
     }
 
     public Map<String, Object> getSubmissionOrNull(long submissionId) {
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                "SELECT s.*, e.title, e.deadline, e.max_points FROM submission s JOIN exercise e ON e.id = s.exercise_id WHERE s.id = ?",
-                submissionId);
+        List<Map<String, Object>> rows = submissionRepository.findSubmissionWithExercise(submissionId);
         if (rows.isEmpty()) {
             return null;
         }
@@ -165,11 +161,7 @@ public class SubmissionService {
         double points = ((Number) body.get("points")).doubleValue();
         String feedback = (String) body.get("feedback");
 
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                "SELECT s.*, e.title, e.deadline, e.max_points, st.full_name, st.email, st.phone "
-                        + "FROM submission s JOIN exercise e ON e.id = s.exercise_id JOIN student st ON st.id = s.student_id "
-                        + "WHERE s.id = ?",
-                submissionId);
+        List<Map<String, Object>> rows = submissionRepository.findSubmissionForGrading(submissionId);
         if (rows.isEmpty()) {
             return GradeResult.error(404, "Soumission introuvable");
         }
@@ -179,8 +171,7 @@ public class SubmissionService {
             return GradeResult.error(400, "Les points doivent être entre 0 et " + max);
         }
 
-        jdbcTemplate.update("UPDATE submission SET raw_points = ?, feedback = ?, graded_at = now() WHERE id = ?",
-                points, feedback, submissionId);
+        submissionRepository.updateGrade(submissionId, points, feedback);
 
         LocalDate deadline = row.get("deadline") == null ? null : ((java.sql.Date) row.get("deadline")).toLocalDate();
         LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();

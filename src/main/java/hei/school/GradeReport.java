@@ -11,8 +11,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 /**
@@ -21,22 +19,19 @@ import org.springframework.stereotype.Component;
 @Component
 public class GradeReport {
 
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
+    private final StudentRepository studentRepository;
+
+    public GradeReport(StudentRepository studentRepository) {
+        this.studentRepository = studentRepository;
+    }
 
     public Map<String, Object> build(long studentId) {
-        List<Map<String, Object>> students = jdbcTemplate.queryForList("SELECT * FROM student WHERE id = ?", studentId);
-        if (students.isEmpty()) {
+        Map<String, Object> student = studentRepository.findStudentById(studentId);
+        if (student == null) {
             return null;
         }
-        Map<String, Object> student = students.get(0);
 
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                "SELECT e.title, e.deadline, e.duration_minutes, e.max_points, s.id AS submission_id, s.submitted_at, s.raw_points, s.feedback, es.started_at "
-                        + "FROM exercise e LEFT JOIN submission s ON s.exercise_id = e.id AND s.student_id = ? "
-                        + "LEFT JOIN exercise_start es ON es.exercise_id = e.id AND es.student_id = ? "
-                        + "ORDER BY e.deadline",
-                studentId, studentId);
+        List<Map<String, Object>> rows = studentRepository.findTranscriptRows(studentId);
 
         List<Map<String, Object>> lines = new ArrayList<>();
         BigDecimal total = BigDecimal.ZERO;
