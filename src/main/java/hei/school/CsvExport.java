@@ -32,16 +32,13 @@ public class CsvExport {
         for (Map<String, Object> row : rows) {
             String note = "";
             if (row.get("raw_points") != null) {
-                double n = ((BigDecimal) row.get("raw_points")).doubleValue()
-                        / ((BigDecimal) row.get("max_points")).doubleValue() * 20;
+                double raw = ((BigDecimal) row.get("raw_points")).doubleValue();
+                double max = ((BigDecimal) row.get("max_points")).doubleValue();
                 java.time.LocalDate deadline = row.get("deadline") == null ? null
                         : ((java.sql.Date) row.get("deadline")).toLocalDate();
                 java.time.LocalDateTime submittedAt = ((java.sql.Timestamp) row.get("submitted_at")).toLocalDateTime();
-                long minutesLate = deadline == null ? 0
-                        : java.time.Duration.between(deadline.plusDays(1).atStartOfDay(), submittedAt).toMinutes();
-                long daysLate = minutesLate <= 0 ? 0 : (minutesLate + 1439) / 1440;
-                n = n * (1 - Math.min(daysLate * 0.10, 0.50));
-                n = Math.floor(n * 10) / 10;
+                long daysLate = GradingPolicy.computeDaysLate(deadline, submittedAt);
+                double n = GradingPolicy.computeGradeForCsvExport(raw, max, daysLate);
                 note = String.valueOf(n).replace('.', ',');
             }
             csv.append(row.get("reference")).append(';')
