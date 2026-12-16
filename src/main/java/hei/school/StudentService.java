@@ -1,7 +1,6 @@
 package hei.school;
 
 import java.util.List;
-import java.util.Map;
 
 import org.springframework.stereotype.Service;
 
@@ -16,11 +15,11 @@ public class StudentService {
         this.gradeReport = gradeReport;
     }
 
-    public List<Map<String, Object>> listStudents() {
+    public List<StudentRow> listStudents() {
         return studentRepository.findAll();
     }
 
-    public Map<String, Object> buildTranscriptOrNull(long studentId) {
+    public Object buildTranscriptOrNull(long studentId) {
         return gradeReport.build(studentId);
     }
 }

@@ -1,18 +1,22 @@
 package hei.school;
 
 import java.sql.Date;
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
+import java.util.Optional;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 @Repository
 public class JdbcExerciseRepository implements ExerciseRepository {
 
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
+    private final JdbcTemplate jdbcTemplate;
+
+    public JdbcExerciseRepository(JdbcTemplate jdbcTemplate) {
+        this.jdbcTemplate = jdbcTemplate;
+    }
 
     @Override
     public List<Exercise> findAll() {
@@ -31,7 +35,7 @@ public class JdbcExerciseRepository implements ExerciseRepository {
     }
 
     @Override
-    public Exercise findById(long id) {
+    public Optional<Exercise> findById(long id) {
         List<Exercise> found = jdbcTemplate.query("SELECT * FROM exercise WHERE id = ?", (rs, i) -> {
             Exercise e = new Exercise();
             e.setId(rs.getLong("id"));
@@ -44,37 +48,49 @@ public class JdbcExerciseRepository implements ExerciseRepository {
             e.setDurationMinutes(rs.wasNull() ? null : duration);
             return e;
         }, id);
-        if (found.isEmpty()) {
-            return null;
-        }
-        return found.get(0);
+        return found.stream().findFirst();
     }
 
     @Override
-    public List<Map<String, Object>> findRowsById(long id) {
-        return jdbcTemplate.queryForList("SELECT * FROM exercise WHERE id = ?", id);
+    public Optional<ExerciseRow> findRowById(long id) {
+        List<ExerciseRow> rows = jdbcTemplate.query(
+                "SELECT id, title, deadline, duration_minutes FROM exercise WHERE id = ?",
+                (rs, i) -> new ExerciseRow(
+                        rs.getLong("id"),
+                        rs.getString("title"),
+                        rs.getDate("deadline") == null ? null : rs.getDate("deadline").toLocalDate(),
+                        (Integer) rs.getObject("duration_minutes")),
+                id);
+        return rows.stream().findFirst();
     }
 
     @Override
     public boolean studentExists(long studentId) {
-        return !jdbcTemplate.queryForList("SELECT * FROM student WHERE id = ?", studentId).isEmpty();
+        Integer count = jdbcTemplate.queryForObject("SELECT count(*) FROM student WHERE id = ?", Integer.class, studentId);
+        return count != null && count > 0;
     }
 
     @Override
-    public List<Map<String, Object>> findStart(long exerciseId, long studentId) {
-        return jdbcTemplate.queryForList(
-                "SELECT started_at FROM exercise_start WHERE exercise_id = ? AND student_id = ?", exerciseId, studentId);
+    public Optional<ExerciseStart> findStart(long exerciseId, long studentId) {
+        List<ExerciseStart> rows = jdbcTemplate.query(
+                "SELECT exercise_id, student_id, started_at FROM exercise_start WHERE exercise_id = ? AND student_id = ?",
+                (rs, i) -> new ExerciseStart(
+                        rs.getLong("exercise_id"),
+                        rs.getLong("student_id"),
+                        ((Timestamp) rs.getObject("started_at")).toLocalDateTime()),
+                exerciseId, studentId);
+        return rows.stream().findFirst();
     }
 
     @Override
-    public void insertStart(long exerciseId, long studentId, java.sql.Timestamp startedAt) {
+    public void insertStart(long exerciseId, long studentId, LocalDateTime startedAt) {
         jdbcTemplate.update("INSERT INTO exercise_start (exercise_id, student_id, started_at) VALUES (?, ?, ?)",
-                exerciseId, studentId, startedAt);
+                exerciseId, studentId, Timestamp.valueOf(startedAt));
     }
 
     @Override
-    public void insertExercise(long teacherId, String title, Object description, double maxPoints,
-                               Object deadline, Integer durationMinutes) {
+    public void insertExercise(long teacherId, String title, String description, double maxPoints,
+                               Date deadline, Integer durationMinutes) {
         jdbcTemplate.update(
                 "INSERT INTO exercise (teacher_id, title, description, max_points, deadline, duration_minutes) VALUES (?, ?, ?, ?, ?, ?)",
                 teacherId, title, description, maxPoints, deadline, durationMinutes);

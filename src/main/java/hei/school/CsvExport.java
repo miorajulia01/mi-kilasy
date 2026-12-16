@@ -1,10 +1,7 @@
 package hei.school;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.List;
-import java.util.Map;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,30 +21,27 @@ public class CsvExport {
 
     @GetMapping("/exports/grades.csv")
     public ResponseEntity<String> export() {
-        List<Map<String, Object>> rows = csvExportRepository.findGradeExportRows();
-
         StringBuilder csv = new StringBuilder();
         csv.append("reference;etudiant;email;promotion;exercice;echeance;soumis_le;en_retard;note_sur_20\n");
-        for (Map<String, Object> row : rows) {
+        for (GradeExportRow row : csvExportRepository.findGradeExportRows()) {
             String note = "";
-            if (row.get("raw_points") != null) {
-                double raw = ((BigDecimal) row.get("raw_points")).doubleValue();
-                double max = ((BigDecimal) row.get("max_points")).doubleValue();
-                LocalDate deadline = row.get("deadline") == null ? null
-                        : ((java.sql.Date) row.get("deadline")).toLocalDate();
-                LocalDateTime submittedAt = ((java.sql.Timestamp) row.get("submitted_at")).toLocalDateTime();
+            if (row.rawPoints() != null) {
+                double raw = row.rawPoints().doubleValue();
+                double max = row.maxPoints().doubleValue();
+                LocalDate deadline = row.deadline();
+                LocalDateTime submittedAt = row.submittedAt();
                 long daysLate = GradingPolicy.computeDaysLate(deadline, submittedAt);
                 double n = GradingPolicy.computeGradeForCsvExport(raw, max, daysLate);
                 note = String.valueOf(n).replace('.', ',');
             }
-            csv.append(row.get("reference")).append(';')
-                    .append(row.get("full_name")).append(';')
-                    .append(row.get("email")).append(';')
-                    .append(row.get("cohort")).append(';')
-                    .append(row.get("title")).append(';')
-                    .append(row.get("deadline") == null ? "" : row.get("deadline")).append(';')
-                    .append(row.get("submitted_at")).append(';')
-                    .append(Boolean.TRUE.equals(row.get("late")) ? "oui" : "non").append(';')
+            csv.append(row.reference()).append(';')
+                    .append(row.fullName()).append(';')
+                    .append(row.email()).append(';')
+                    .append(row.cohort()).append(';')
+                    .append(row.title()).append(';')
+                    .append(row.deadline() == null ? "" : row.deadline()).append(';')
+                    .append(row.submittedAt()).append(';')
+                    .append(Boolean.TRUE.equals(row.late()) ? "oui" : "non").append(';')
                     .append(note).append('\n');
         }
 

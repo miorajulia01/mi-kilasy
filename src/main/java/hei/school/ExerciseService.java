@@ -4,7 +4,6 @@ import java.sql.Date;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 import org.springframework.stereotype.Service;
@@ -18,21 +17,21 @@ public class ExerciseService {
         this.exerciseRepository = exerciseRepository;
     }
 
-    public List<Exercise> listExercises() {
+    public java.util.List<Exercise> listExercises() {
         return exerciseRepository.findAll();
     }
 
     public Exercise getExerciseOrNull(long id) {
-        return exerciseRepository.findById(id);
+        return exerciseRepository.findById(id).orElse(null);
     }
 
     public static class CreateExerciseResult {
         public final boolean ok;
         public final String error;
-        public final Map<String, Object> body;
+        public final Object body;
         public final int statusCode;
 
-        private CreateExerciseResult(boolean ok, String error, Map<String, Object> body, int statusCode) {
+        private CreateExerciseResult(boolean ok, String error, Object body, int statusCode) {
             this.ok = ok;
             this.error = error;
             this.body = body;
@@ -43,7 +42,7 @@ public class ExerciseService {
             return new CreateExerciseResult(false, error, null, 400);
         }
 
-        public static CreateExerciseResult created(Map<String, Object> body) {
+        public static CreateExerciseResult created(Object body) {
             return new CreateExerciseResult(true, null, body, 201);
         }
     }
@@ -86,27 +85,22 @@ public class ExerciseService {
             teacherId = ((Number) body.get("teacherId")).longValue();
         }
 
-        exerciseRepository.insertExercise(teacherId, title, body.get("description"), maxPoints,
+        exerciseRepository.insertExercise(teacherId, title, (String) body.get("description"), maxPoints,
                 deadline == null ? null : Date.valueOf(deadline), durationMinutes);
         Long id = exerciseRepository.findMaxExerciseId();
 
-        Map<String, Object> result = new HashMap<>();
-        result.put("id", id);
-        result.put("title", title);
-        result.put("maxPoints", maxPoints);
-        result.put("deadline", deadline);
-        result.put("durationMinutes", durationMinutes);
+        CreatedExerciseResponse response = new CreatedExerciseResponse(id, title, maxPoints, deadline, durationMinutes);
         System.out.println("Nouvel exercice créé : " + title + " (id " + id + ")");
-        return CreateExerciseResult.created(result);
+        return CreateExerciseResult.created(response);
     }
 
     public static class StartResult {
         public final boolean ok;
         public final String error;
         public final int statusCode;
-        public final Map<String, Object> body;
+        public final Object body;
 
-        private StartResult(boolean ok, String error, int statusCode, Map<String, Object> body) {
+        private StartResult(boolean ok, String error, int statusCode, Object body) {
             this.ok = ok;
             this.error = error;
             this.statusCode = statusCode;
@@ -117,44 +111,40 @@ public class ExerciseService {
             return new StartResult(false, error, statusCode, null);
         }
 
-        public static StartResult ok(int statusCode, Map<String, Object> body) {
+        public static StartResult ok(int statusCode, Object body) {
             return new StartResult(true, null, statusCode, body);
         }
     }
 
-    public StartResult startExercise(long exerciseId, Map<String, Object> body) {
-        if (body.get("studentId") == null) {
+    public StartResult startExercise(long exerciseId, Map<String, Object> request) {
+        if (request.get("studentId") == null) {
             return StartResult.error(400, "studentId est obligatoire");
         }
-        long studentId = ((Number) body.get("studentId")).longValue();
-        List<Map<String, Object>> exercises = exerciseRepository.findRowsById(exerciseId);
-        if (exercises.isEmpty()) {
+        long studentId = ((Number) request.get("studentId")).longValue();
+        ExerciseRow exercise = exerciseRepository.findRowById(exerciseId).orElse(null);
+        if (exercise == null) {
             return StartResult.error(404, "Exercice introuvable");
         }
-        Integer duration = (Integer) exercises.get(0).get("duration_minutes");
+        Integer duration = exercise.durationMinutes();
         if (duration == null) {
             return StartResult.error(400, "Cet exercice n'est pas minuté");
         }
         if (!exerciseRepository.studentExists(studentId)) {
             return StartResult.error(404, "Étudiant introuvable");
         }
-        List<Map<String, Object>> started = exerciseRepository.findStart(exerciseId, studentId);
+        ExerciseStart started = exerciseRepository.findStart(exerciseId, studentId).orElse(null);
         LocalDateTime startedAt;
         int status;
-        if (started.isEmpty()) {
+        if (started == null) {
             startedAt = LocalDateTime.now();
-            exerciseRepository.insertStart(exerciseId, studentId, java.sql.Timestamp.valueOf(startedAt));
+            exerciseRepository.insertStart(exerciseId, studentId, startedAt);
             status = 201;
         } else {
-            startedAt = ((java.sql.Timestamp) started.get(0).get("started_at")).toLocalDateTime();
+            startedAt = started.startedAt();
             status = 200;
         }
-        Map<String, Object> result = new HashMap<>();
-        result.put("exerciseId", exerciseId);
-        result.put("studentId", studentId);
-        result.put("startedAt", startedAt);
-        result.put("durationMinutes", duration);
-        result.put("endsAt", startedAt.plusMinutes(duration));
-        return StartResult.ok(status, result);
+        StartExerciseResponse response = new StartExerciseResponse(
+                exerciseId, studentId, startedAt, duration, startedAt.plusMinutes(duration));
+        return StartResult.ok(status, response);
     }
 }

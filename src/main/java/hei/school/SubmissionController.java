@@ -1,8 +1,8 @@
 package hei.school;
 
+import java.math.BigDecimal;
 import java.util.Map;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -14,8 +14,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class SubmissionController {
 
-    @Autowired
-    private SubmissionService submissionService;
+    private final SubmissionService submissionService;
+
+    public SubmissionController(SubmissionService submissionService) {
+        this.submissionService = submissionService;
+    }
 
     @PostMapping("/exercises/{id}/submissions")
     public ResponseEntity<?> submit(@PathVariable long id, @RequestBody Map<String, Object> body) {
@@ -28,11 +31,27 @@ public class SubmissionController {
 
     @GetMapping("/submissions/{id}")
     public ResponseEntity<?> get(@PathVariable long id) {
-        Map<String, Object> res = submissionService.getSubmissionOrNull(id);
-        if (res == null) {
+        SubmissionView view = submissionService.getSubmissionOrNull(id);
+        if (view == null) {
             return ResponseEntity.status(404).body(Map.of("error", "Soumission introuvable"));
         }
-        return ResponseEntity.ok(res);
+        Map<String, Object> result = new java.util.HashMap<>();
+        result.put("id", view.id());
+        result.put("exercise", view.exerciseTitle());
+        result.put("studentId", view.studentId());
+        result.put("content", view.content());
+        result.put("repoUrl", view.repoUrl());
+        result.put("submittedAt", view.submittedAt());
+        result.put("late", view.deadline() != null && view.submittedAt().toLocalDate().isAfter(view.deadline()));
+        if (view.rawPoints() != null) {
+            BigDecimal raw = view.rawPoints();
+            BigDecimal max = view.maxPoints();
+            result.put("rawPoints", raw.doubleValue());
+            long daysLate = GradingPolicy.computeDaysLate(view.deadline(), view.submittedAt());
+            result.put("grade", GradingPolicy.computeGradeForSubmissionController(raw.doubleValue(), max.doubleValue(), daysLate));
+            result.put("feedback", view.feedback());
+        }
+        return ResponseEntity.ok(result);
     }
 
     @PutMapping("/submissions/{id}/grade")

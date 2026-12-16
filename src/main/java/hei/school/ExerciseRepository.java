@@ -1,7 +1,8 @@
 package hei.school;
 
+import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
+import java.util.Optional;
 
 /**
  * Port (abstraction) pour l'accès aux exercices et aux démarrages d'exercices.
@@ -9,18 +10,18 @@ import java.util.Map;
 public interface ExerciseRepository {
     List<Exercise> findAll();
 
-    Exercise findById(long id);
+    Optional<Exercise> findById(long id);
 
-    List<Map<String, Object>> findRowsById(long id);
+    Optional<ExerciseRow> findRowById(long id);
 
     boolean studentExists(long studentId);
 
-    List<Map<String, Object>> findStart(long exerciseId, long studentId);
+    Optional<ExerciseStart> findStart(long exerciseId, long studentId);
 
-    void insertStart(long exerciseId, long studentId, java.sql.Timestamp startedAt);
+    void insertStart(long exerciseId, long studentId, LocalDateTime startedAt);
 
-    void insertExercise(long teacherId, String title, Object description, double maxPoints,
-                        Object deadline, Integer durationMinutes);
+    void insertExercise(long teacherId, String title, String description, double maxPoints,
+                        java.sql.Date deadline, Integer durationMinutes);
 
     Long findMaxExerciseId();
 }

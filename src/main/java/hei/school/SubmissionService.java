@@ -1,10 +1,8 @@
 package hei.school;
 
 import java.math.BigDecimal;
-import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -32,9 +30,9 @@ public class SubmissionService {
         public final boolean ok;
         public final String error;
         public final int statusCode;
-        public final Map<String, Object> body;
+        public final Object body;
 
-        private SubmitResult(boolean ok, String error, int statusCode, Map<String, Object> body) {
+        private SubmitResult(boolean ok, String error, int statusCode, Object body) {
             this.ok = ok;
             this.error = error;
             this.statusCode = statusCode;
@@ -45,18 +43,18 @@ public class SubmissionService {
             return new SubmitResult(false, error, statusCode, null);
         }
 
-        public static SubmitResult ok(int statusCode, Map<String, Object> body) {
+        public static SubmitResult ok(int statusCode, Object body) {
             return new SubmitResult(true, null, statusCode, body);
         }
     }
 
-    public SubmitResult submit(long exerciseId, Map<String, Object> body) {
-        if (body.get("studentId") == null) {
+    public SubmitResult submit(long exerciseId, Map<String, Object> request) {
+        if (request.get("studentId") == null) {
             return SubmitResult.error(400, "studentId est obligatoire");
         }
-        long studentId = ((Number) body.get("studentId")).longValue();
-        String content = (String) body.get("content");
-        String repoUrl = (String) body.get("repoUrl");
+        long studentId = ((Number) request.get("studentId")).longValue();
+        String content = (String) request.get("content");
+        String repoUrl = (String) request.get("repoUrl");
         if ((content == null || content.isBlank()) && (repoUrl == null || repoUrl.isBlank())) {
             return SubmitResult.error(400, "Il faut du code ou un lien vers un dépôt GitHub");
         }
@@ -64,28 +62,27 @@ public class SubmissionService {
             return SubmitResult.error(400, "Le lien doit pointer vers GitHub");
         }
 
-        List<Map<String, Object>> exercises = exerciseRepository.findRowsById(exerciseId);
-        if (exercises.isEmpty()) {
+        ExerciseRow exercise = exerciseRepository.findRowById(exerciseId).orElse(null);
+        if (exercise == null) {
             return SubmitResult.error(404, "Exercice introuvable");
         }
-        if (studentRepository.findStudentById(studentId) == null) {
+        if (studentRepository.findStudentById(studentId).isEmpty()) {
             return SubmitResult.error(404, "Étudiant introuvable");
         }
         if (submissionRepository.countByExerciseAndStudent(exerciseId, studentId) > 0) {
             return SubmitResult.error(409, "Cet étudiant a déjà soumis cet exercice");
         }
 
-        LocalDate deadline = exercises.get(0).get("deadline") == null ? null
-                : ((java.sql.Date) exercises.get(0).get("deadline")).toLocalDate();
-        Integer duration = (Integer) exercises.get(0).get("duration_minutes");
+        LocalDate deadline = exercise.deadline();
+        Integer duration = exercise.durationMinutes();
         LocalDateTime now = LocalDateTime.now();
         if (duration != null) {
-            List<Map<String, Object>> starts = exerciseRepository.findStart(exerciseId, studentId);
-            if (starts.isEmpty()) {
+            ExerciseStart start = exerciseRepository.findStart(exerciseId, studentId).orElse(null);
+            if (start == null) {
                 return SubmitResult.error(422,
                         "Cet exercice est minuté : démarrez-le avec POST /exercises/" + exerciseId + "/start avant de soumettre");
             }
-            LocalDateTime startedAt = ((Timestamp) starts.get(0).get("started_at")).toLocalDateTime();
+            LocalDateTime startedAt = start.startedAt();
             if (now.isAfter(startedAt.plusMinutes(duration))) {
                 return SubmitResult.error(422,
                         "Temps écoulé : l'exercice durait " + duration + " minutes et a été démarré à " + startedAt);
@@ -93,52 +90,25 @@ public class SubmissionService {
         }
         boolean late = deadline != null && now.toLocalDate().isAfter(deadline);
 
-        submissionRepository.insertSubmission(exerciseId, studentId, content, repoUrl, Timestamp.valueOf(now));
+        submissionRepository.insertSubmission(exerciseId, studentId, content, repoUrl, now);
         Long submissionId = submissionRepository.findMaxSubmissionId();
 
-        Map<String, Object> result = new HashMap<>();
-        result.put("id", submissionId);
-        result.put("submittedAt", now);
-        result.put("late", late);
-        result.put("message", late ? "Soumission enregistrée, mais en retard" : "Soumission enregistrée");
-        return SubmitResult.ok(201, result);
+        SubmitResponse response = new SubmitResponse(
+                submissionId, now, late, late ? "Soumission enregistrée, mais en retard" : "Soumission enregistrée");
+        return SubmitResult.ok(201, response);
     }
 
-    public Map<String, Object> getSubmissionOrNull(long submissionId) {
-        List<Map<String, Object>> rows = submissionRepository.findSubmissionWithExercise(submissionId);
-        if (rows.isEmpty()) {
-            return null;
-        }
-        Map<String, Object> row = rows.get(0);
-        LocalDate deadline = row.get("deadline") == null ? null : ((java.sql.Date) row.get("deadline")).toLocalDate();
-        LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
-
-        Map<String, Object> result = new HashMap<>();
-        result.put("id", row.get("id"));
-        result.put("exercise", row.get("title"));
-        result.put("studentId", row.get("student_id"));
-        result.put("content", row.get("content"));
-        result.put("repoUrl", row.get("repo_url"));
-        result.put("submittedAt", submittedAt);
-        result.put("late", deadline != null && submittedAt.toLocalDate().isAfter(deadline));
-        if (row.get("raw_points") != null) {
-            double raw = ((BigDecimal) row.get("raw_points")).doubleValue();
-            double max = ((BigDecimal) row.get("max_points")).doubleValue();
-            result.put("rawPoints", raw);
-            long daysLate = GradingPolicy.computeDaysLate(deadline, submittedAt);
-            result.put("grade", GradingPolicy.computeGradeForSubmissionController(raw, max, daysLate));
-            result.put("feedback", row.get("feedback"));
-        }
-        return result;
+    public SubmissionView getSubmissionOrNull(long submissionId) {
+        return submissionRepository.findSubmissionWithExercise(submissionId).orElse(null);
     }
 
     public static class GradeResult {
         public final boolean ok;
         public final String error;
         public final int statusCode;
-        public final Map<String, Object> body;
+        public final Object body;
 
-        private GradeResult(boolean ok, String error, int statusCode, Map<String, Object> body) {
+        private GradeResult(boolean ok, String error, int statusCode, Object body) {
             this.ok = ok;
             this.error = error;
             this.statusCode = statusCode;
@@ -149,53 +119,44 @@ public class SubmissionService {
             return new GradeResult(false, error, statusCode, null);
         }
 
-        public static GradeResult ok(Map<String, Object> body) {
+        public static GradeResult ok(Object body) {
             return new GradeResult(true, null, 200, body);
         }
     }
 
-    public GradeResult gradeSubmission(long submissionId, Map<String, Object> body) {
-        if (body.get("points") == null) {
+    public GradeResult gradeSubmission(long submissionId, Map<String, Object> request) {
+        if (request.get("points") == null) {
             return GradeResult.error(400, "points est obligatoire");
         }
-        double points = ((Number) body.get("points")).doubleValue();
-        String feedback = (String) body.get("feedback");
+        double points = ((Number) request.get("points")).doubleValue();
+        String feedback = (String) request.get("feedback");
 
-        List<Map<String, Object>> rows = submissionRepository.findSubmissionForGrading(submissionId);
-        if (rows.isEmpty()) {
+        SubmissionForGrading submission = submissionRepository.findSubmissionForGrading(submissionId).orElse(null);
+        if (submission == null) {
             return GradeResult.error(404, "Soumission introuvable");
         }
-        Map<String, Object> row = rows.get(0);
-        double max = ((BigDecimal) row.get("max_points")).doubleValue();
+        double max = submission.maxPoints().doubleValue();
         if (points < 0 || points > max) {
             return GradeResult.error(400, "Les points doivent être entre 0 et " + max);
         }
 
         submissionRepository.updateGrade(submissionId, points, feedback);
 
-        LocalDate deadline = row.get("deadline") == null ? null : ((java.sql.Date) row.get("deadline")).toLocalDate();
-        LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
+        LocalDate deadline = submission.deadline();
+        LocalDateTime submittedAt = submission.submittedAt();
         boolean late = deadline != null && submittedAt.toLocalDate().isAfter(deadline);
 
         long daysLate = GradingPolicy.computeDaysLate(deadline, submittedAt);
         double grade = GradingPolicy.computeGradeForSubmissionController(points, max, daysLate);
 
-        String fullName = (String) row.get("full_name");
-        String firstName = fullName.split(" ")[0];
-        String title = (String) row.get("title");
+        String firstName = submission.fullName().split(" ")[0];
         GradeNotification notification = new GradeNotification(
-                firstName, title, grade, feedback, (String) row.get("email"), (String) row.get("phone"));
+                firstName, submission.exerciseTitle(), grade, feedback, submission.email(), submission.phone());
         for (GradeNotifier notifier : gradeNotifiers) {
             notifier.send(notification);
         }
 
-        Map<String, Object> result = new HashMap<>();
-        result.put("id", submissionId);
-        result.put("rawPoints", points);
-        result.put("maxPoints", max);
-        result.put("grade", grade);
-        result.put("late", late);
-        result.put("feedback", feedback);
-        return GradeResult.ok(result);
+        GradeResponse response = new GradeResponse(submissionId, points, max, grade, late, feedback);
+        return GradeResult.ok(response);
     }
 }
